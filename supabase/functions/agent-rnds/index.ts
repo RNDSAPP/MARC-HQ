@@ -4,6 +4,7 @@
 // (clubs, ambassadors, prospects) and the RNDS sales. Nothing else (no Club 421, mail, calendar,
 // or the RNDS app's own database). Revoke it by changing or deleting AGENT_RNDS_KEY.
 import { admin, json, safe } from '../_shared/common.ts';
+import { requestForAgents } from '../_shared/review.ts';
 
 const PROJECT = 'rnds';
 const OWNER = Deno.env.get('AGENT_RNDS_OWNER') ?? '';
@@ -52,9 +53,21 @@ Deno.serve(safe(async (req) => {
       return json({ ok: true });
     }
     case 'demandes': {
-      const rows = check(await admin.from('agent_requests').select('id, status, agent, text, created_at')
+      // select('*') marche avec ou sans la colonne review (migration pas encore passée)
+      const rows = check(await admin.from('agent_requests').select('*')
         .eq('user_id', OWNER).eq('project_id', PROJECT).neq('status', 'faite').order('created_at'));
-      return json({ demandes: rows });
+      // L'avis d'un inconnu n'arrive jamais à l'agent comme une consigne : la consigne fixe, puis
+      // l'avis entre ses repères (déjà dans text, pour que même un ancien marc_hq.py le montre ainsi)
+      return json({
+        demandes: (rows ?? []).map((row) => ({
+          id: row.id,
+          status: row.status,
+          agent: row.agent,
+          created_at: row.created_at,
+          review_id: row.review_id ?? null,
+          text: requestForAgents(row, 'RNDS'),
+        })),
+      });
     }
     case 'prendre':
     case 'fini': {

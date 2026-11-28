@@ -31,6 +31,7 @@ import { kindOf, nameOf, recordsReady, saveRecord, useRecords } from '../lib/rec
 import { specOf } from '../lib/prospects';
 import type { RecordKind, RecordRow } from '../lib/records';
 import { ago, handToAgent, useLiveAgents } from '../lib/agents';
+import { draftInstruction, draftTitle } from '../../supabase/functions/_shared/review';
 import { useFeedback, useGoals, useIdeas, useLinks, useNotes, useTasks, useVersions } from '../data/tools';
 import type { PipelineColumn, Project, ProjectId, TableRow } from '../data/types';
 import { dayLabel, isoDate } from '../lib/dates';
@@ -390,7 +391,8 @@ function ModuleView({ project, module, columns, rows, query, onAction, onAddTask
               <ul className="agent-requests" aria-label="Demandes confiées aux agents">
                 {pending.map((request) => (
                   <li key={request.id} className="agent-request">
-                    {request.text}
+                    {/* un brouillon de réponse : son titre court, sans l'avis */}
+                    {draftTitle(request.text)}
                     <span className="agent-request-meta">
                       {request.status === 'prise' ? `Prise par ${request.agent ?? 'un agent'}` : 'En attente d’un agent'} · {ago(request.created_at)}
                     </span>
@@ -444,11 +446,13 @@ function ModuleView({ project, module, columns, rows, query, onAction, onAddTask
                 .map((r) => [r.review_id as string, { status: r.status, answer: r.answer }]),
             )}
             onAskDraft={(review) =>
-              handToAgent(
-                project.id,
-                `Brouillon de réponse à un avis App Store ${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)} de ${review.nickname || 'un utilisateur'} : « ${[review.title, review.body].filter(Boolean).join(' — ')} ». Réponds dans la langue de l'avis, court et chaleureux, signé de l'équipe ${project.name}. Mets seulement le texte de la réponse dans « fini » : Marc l'envoie tel quel en un appui.`,
-                review.id,
-              )
+              // La consigne fixe d'un côté, l'avis de l'inconnu de l'autre (jamais mêlés)
+              handToAgent(project.id, draftInstruction(project.name, review.rating), review.id, {
+                rating: review.rating,
+                title: review.title,
+                body: review.body,
+                nickname: review.nickname,
+              })
             }
           />
         ) : module.slug === 'app-store' ? (

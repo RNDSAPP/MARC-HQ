@@ -9,11 +9,14 @@
 //   "Relancer" tasks);
 // - on Monday at 8 a.m., the summary of the past week.
 // A new review also becomes a request to the agents: they draft the reply, Marc sends it in a tap.
+// Le texte de l'avis (écrit par un inconnu) reste à part de la consigne : voir _shared/review.ts.
 // Every notification is logged in push_log, so nothing is ever sent twice.
 import { API, apps, token } from '../_shared/asc.ts';
 import { admin, json, safe } from '../_shared/common.ts';
 import { PROJECT_NAMES, firstTime, pushKeys, sameKey, seen, sendPush, subscribers } from '../_shared/push.ts';
 import type { Message, PushKeys } from '../_shared/push.ts';
+import { draftInstruction, draftText, missingColumn } from '../_shared/review.ts';
+import type { ReviewData } from '../_shared/review.ts';
 
 // App Store Connect › Paiements et rapports financiers: the account's vendor number (not a secret,
 // useless without the API key)
@@ -143,12 +146,17 @@ async function owner() {
   return ownerId;
 }
 
-/** A new review becomes a request to the project's agents: draft the reply (sent by Marc in a tap). */
-async function askDraft(project: string, reviewId: string, rating: number, who: string, title: string, body: string) {
+/**
+ * A new review becomes a request to the project's agents: draft the reply (sent by Marc in a tap).
+ * text ne reçoit que la consigne fixe ; l'avis (pseudo, titre, texte d'un inconnu) va dans review.
+ */
+async function askDraft(project: string, reviewId: string, review: ReviewData) {
   const user = await owner();
   if (!user) return;
-  const text = `Brouillon de réponse à un avis App Store ${'★'.repeat(rating)}${'☆'.repeat(5 - rating)} de ${who || 'un utilisateur'} : « ${[title, body].filter(Boolean).join(' — ')} ». Réponds dans la langue de l'avis, court et chaleureux, signé de l'équipe ${name(project)}. Mets seulement le texte de la réponse dans « fini » : Marc l'envoie tel quel en un appui.`;
-  await admin.from('agent_requests').insert({ user_id: user, project_id: project, text, review_id: reviewId });
+  const row = { user_id: user, project_id: project, text: draftInstruction(name(project), review.rating), review_id: reviewId };
+  const { error } = await admin.from('agent_requests').insert({ ...row, review });
+  // Sans la colonne review (migration pas encore passée) : l'avis va à la fin de text, entre ses repères
+  if (missingColumn(error)) await admin.from('agent_requests').insert({ ...row, text: draftText(row.text, review) });
 }
 
 async function reviews(keys: PushKeys, auth: string) {
@@ -161,7 +169,7 @@ async function reviews(keys: PushKeys, auth: string) {
     for (const review of list) {
       if (!(await firstTime(`review:${review.id}`)) || !ready) continue;
       const { rating, title, body, reviewerNickname } = review.attributes;
-      await askDraft(project, review.id, rating, reviewerNickname ?? '', title ?? '', body ?? '');
+      await askDraft(project, review.id, { rating, title: title ?? '', body: body ?? '', nickname: reviewerNickname ?? '' });
       await toEveryone(
         {
           title: `${name(project)} · nouvel avis ${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}`,

@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import type { Agent, AgentStatus } from '../data/types';
 import { useSession } from './session';
 import { supabase } from './supabase';
+// Le même fichier que les fonctions tick et agent-rnds : une seule étiquette, une seule consigne
+import { draftText, missingColumn } from '../../supabase/functions/_shared/review';
+import type { ReviewData } from '../../supabase/functions/_shared/review';
 
 /** A request to the agents; review_id set when it asks for a draft reply to an App Store review. */
 export type AgentRequest = { id: string; project_id: string; text: string; status: 'ouverte' | 'prise' | 'faite'; agent: string | null; answer: string | null; created_at: string; review_id: string | null };
@@ -71,10 +74,17 @@ export function useLiveAgents() {
   return state;
 }
 
-/** Hand a request to the project's agents ("Confier à l'agent"). */
-export async function handToAgent(projectId: string, text: string, reviewId?: string) {
+/**
+ * Hand a request to the project's agents ("Confier à l'agent"). Pour un brouillon de réponse, text
+ * est la consigne fixe et review l'avis de l'inconnu, rangé à part (colonne review).
+ */
+export async function handToAgent(projectId: string, text: string, reviewId?: string, review?: ReviewData) {
   if (!supabase) return 'Supabase n’est pas réglé.';
-  const { error } = await supabase.from('agent_requests').insert({ project_id: projectId, text, review_id: reviewId ?? null });
+  const row = { project_id: projectId, text, review_id: reviewId ?? null };
+  const first: typeof row & { review?: ReviewData } = review ? { ...row, review } : row;
+  let { error } = await supabase.from('agent_requests').insert(first);
+  // Sans la colonne review (migration pas encore passée) : l'avis va à la fin de text, entre ses repères
+  if (review && missingColumn(error)) ({ error } = await supabase.from('agent_requests').insert({ ...row, text: draftText(text, review) }));
   if (error) return 'La demande n’a pas pu partir.';
   await load();
   return '';
